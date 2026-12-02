@@ -30,6 +30,8 @@ function Shell({ onLock, canLock }: { onLock: () => void; canLock: boolean }) {
   const { dark, toggle } = useTheme();
   const { ready } = useData();
   const loc = useLocation();
+  // شاشة العملية: يُخفى شريط التنقل ويحلّ مكانه شريط «ربحي + حفظ» الثابت
+  const formScreen = loc.pathname === '/new' || loc.pathname.startsWith('/edit/');
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [loc.pathname]);
@@ -87,7 +89,7 @@ function Shell({ onLock, canLock }: { onLock: () => void; canLock: boolean }) {
       </main>
 
       {/* شريط التنقل السفلي — عائم وناعم */}
-      <nav className="no-print fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:hidden">
+      <nav className={cx('no-print fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:hidden', formScreen && 'hidden')}>
         <div className="mx-auto grid max-w-md grid-cols-5 items-end rounded-[26px] border border-card-border/70 bg-card/90 px-1.5 py-1.5 shadow-[0_8px_30px_-8px_rgb(var(--shadow)/0.25)] backdrop-blur-xl">
           {NAV.map((n) =>
             n.main ? (

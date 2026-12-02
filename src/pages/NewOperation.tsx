@@ -616,7 +616,7 @@ export default function NewOperation() {
     f.pricing === 'percent' && pValue != null ? ` (${pct(pValue)})` : f.pricing === 'cut' && cutSide === 'in' && custRate ? ` (قص ${formatRate(custRate)})` : f.pricing === 'cut' ? ' (بالقص)' : '';
 
   return (
-    <form onSubmit={submit} noValidate className="mx-auto max-w-3xl">
+    <form onSubmit={submit} noValidate className="mx-auto max-w-3xl pb-24 md:pb-0">
       <PageTitle>{editing ? 'تعديل عملية' : 'عملية جديدة'}</PageTitle>
       {!editing && <DraftNotice at={draft.restoredAt} onDiscard={discardDraft} />}
 
@@ -925,7 +925,7 @@ export default function NewOperation() {
         </div>
 
         {/* ═══ الإيصال: بالترتيب الطبيعي للعملية ═══ */}
-        <aside className="space-y-3 md:sticky md:top-24 md:self-start">
+        <aside id="op-summary" className="scroll-mt-24 space-y-3 md:sticky md:top-24 md:self-start">
           <div className="hero rounded-[28px] p-5">
             <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/15 pb-3">
               <p className="font-bold">ملخص العملية</p>
@@ -989,14 +989,19 @@ export default function NewOperation() {
         </aside>
       </div>
 
-      {/* شريط الحفظ الثابت على الجوال */}
-      <div className="sticky bottom-[112px] z-20 mt-4 md:hidden">
-        <div className="flex items-center gap-3 rounded-3xl border border-card-border bg-card p-2 ps-4 shadow-[0_8px_24px_-8px_rgb(var(--shadow)/0.35)]">
-          <div className="min-w-0 flex-1 leading-tight">
-            <p className="text-xs text-muted">{net < 0 ? 'خسارة صافية' : 'ربحي الصافي'}</p>
-            <Money value={Math.abs(net)} currency={acc} tone={net >= 0 ? 'income' : 'muted'} className="font-bold" />
-          </div>
-          <button type="submit" disabled={saving} className="btn-gold px-6">
+      {/* شريط ثابت أسفل الشاشة على الجوال (بدل شريط التنقل): ربحي + حفظ — يبقى ظاهراً ولا يغطي المحتوى */}
+      <div className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-card-border bg-card/95 px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-6px_20px_-10px_rgb(var(--shadow)/0.35)] backdrop-blur-md md:hidden">
+        <div className="mx-auto flex max-w-md items-center gap-3">
+          <button
+            type="button"
+            className="min-w-0 flex-1 rounded-2xl px-2 py-1 text-start leading-tight active:bg-ink/5"
+            onClick={() => document.getElementById('op-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            aria-label="عرض ملخص العملية"
+          >
+            <span className="block text-xs text-muted">{net < 0 ? 'خسارة صافية' : 'ربحي الصافي'} · الملخص ▾</span>
+            <Money value={Math.abs(net)} currency={acc} tone={net >= 0 ? 'income' : 'muted'} className="text-lg font-bold" />
+          </button>
+          <button type="submit" disabled={saving} className="btn-gold shrink-0 px-6 py-3.5">
             <Icon name="check" size={20} /> {editing ? 'حفظ' : 'حفظ العملية'}
           </button>
         </div>
