@@ -1,4 +1,4 @@
-import { db as defaultDb, logAudit, migrateV1toV2, nowIso, uid, ALL_TABLES, type SarrafDB } from './db';
+import { db as defaultDb, addV4Defaults, logAudit, migrateV1toV2, migrateV4toV5, nowIso, uid, ALL_TABLES, type SarrafDB } from './db';
 import type { CashMovement, CurrencyCode, Customer, MovementType, Operation, Payment } from '../lib/types';
 
 // ───────── الزبائن ─────────
@@ -218,7 +218,7 @@ export function validateBackup(data: unknown): data is Backup {
  */
 export async function importBackup(data: unknown, database: SarrafDB = defaultDb) {
   if (!validateBackup(data)) throw new Error('الملف ليس نسخة احتياطية صالحة من صرّاف بوك');
-  const legacy = (data.version ?? 1) < 2;
+  const v = data.version ?? 1;
   const names = [...ALL_TABLES, 'transfers', 'rules', 'providers'] as const;
   await database.transaction('rw', names.map((n) => database.table(n)), async (tx) => {
     for (const name of names) {
@@ -227,7 +227,10 @@ export async function importBackup(data: unknown, database: SarrafDB = defaultDb
       const rows = data.tables[name];
       if (Array.isArray(rows) && rows.length) await t.bulkAdd(rows);
     }
-    if (legacy) await migrateV1toV2(tx);
+    // النسخ القديمة تمرّ بنفس خطوات الترحيل التي مرّت بها قاعدة البيانات
+    if (v < 2) await migrateV1toV2(tx);
+    if (v < 4) await addV4Defaults(tx);
+    if (v < 5) await migrateV4toV5(tx);
   });
   await logAudit({ entity: 'backup', action: 'import', details: `نسخة بتاريخ ${data.exportedAt}` }, database);
 }

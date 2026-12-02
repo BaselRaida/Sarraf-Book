@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLedger } from '../hooks';
+import { opNetProfit } from '../lib/aggregate';
 import { useData } from '../data';
 import { endOfDay, fmtSmart, startOfDay } from '../lib/dates';
 import { normalizeDigits } from '../lib/money';
@@ -144,8 +145,8 @@ export default function OperationsLog() {
                   )}
                 </div>
                 <div className="text-end">
-                  <Money value={o.amount} currency={o.currency} className="block text-base font-bold" />
-                  <Money value={o.commission} currency={o.currency} tone={o.status === 'cancelled' ? 'muted' : 'income'} className="text-sm font-bold" />
+                  <Money value={o.recvAmount ?? o.amount} currency={o.recvCurrency ?? o.currency} className="block text-base font-bold" />
+                  <Money value={opNetProfit(o, payments)} currency={o.currency} tone={o.status === 'cancelled' ? 'muted' : 'income'} className="text-sm font-bold" />
                 </div>
               </button>
             );

@@ -47,6 +47,12 @@ export class SarrafDB extends Dexie {
     this.version(4)
       .stores({})
       .upgrade((tx) => addV4Defaults(tx));
+    // الإصدار 5: USDT يُدمج في الدولار، الدرهم المغربي، حقول الأسعار والتكاليف والربح الصافي
+    this.version(5)
+      .stores({})
+      .upgrade((tx) => migrateV4toV5(tx));
+    // الإصدار 6: حقل rateProfit (ربح سعر القص بالدولار) اختياري وغير مفهرس — لا تغيير في البيانات القائمة
+    this.version(6).stores({});
   }
 }
 
@@ -57,18 +63,71 @@ export const nowIso = () => new Date().toISOString();
 
 const USDT: Currency = { code: 'USDT', name: 'USDT', symbol: 'USDT', decimals: 2, active: true, order: 3 };
 const EGP: Currency = { code: 'EGP', name: 'جنيه مصري', symbol: 'ج.م', decimals: 2, active: true, order: 6 };
+const MAD: Currency = { code: 'MAD', name: 'درهم مغربي', symbol: 'د.م', decimals: 2, active: true, order: 7 };
 
 /** الطرق الافتراضية (الترتيب = ترتيب الظهور) */
 export const DEFAULT_METHODS: [string, Method['use']][] = [
   ['USDT', 'both'],
+  ['ويسترن يونيون', 'in'],
   ['تحويل بنكي', 'both'],
+  ['بنك فلسطين', 'both'],
   ['جوال باي', 'both'],
   ['بال باي', 'both'],
   ['فودافون كاش', 'both'],
   ['نقدي', 'both'],
-  ['ويسترن يونيون', 'in'],
+  ['PayPal', 'in'],
+  ['بنك أمريكي', 'in'],
   ['موني غرام', 'in'],
 ];
+
+/** USDT يساوي الدولار: نوحّد العملة في الحسابات (تبقى USDT طريقةً فقط) */
+const toUsd = (c: string | undefined) => (c === 'USDT' ? 'USD' : c);
+
+/** ترحيل الإصدار 5: لا يحذف شيئاً؛ يوحّد USDT مع USD ويضيف حقول الصفقة بقيم مطابقة للقديم. */
+export async function migrateV4toV5(tx: Transaction) {
+  await tx.table('operations').toCollection().modify((o: Operation) => {
+    const cur = toUsd(o.currency)!;
+    o.currency = cur;
+    o.recvAmount ??= o.amount;
+    o.recvCurrency = toUsd(o.recvCurrency) ?? cur;
+    o.pricingMode ??= o.commissionMode;
+    o.inFee ??= 0;
+    o.extraCost ??= 0;
+    o.profit ??= o.commission; // قبل الإصدار 5 لم تكن هناك تكاليف: الربح = العمولة
+  });
+  await tx.table('payments').toCollection().modify((p: Payment) => {
+    p.currency = toUsd(p.currency)!;
+    p.payoutCurrency = toUsd(p.payoutCurrency)!;
+    p.fee ??= 0;
+  });
+  await tx.table('movements').toCollection().modify((m: { currency: string }) => {
+    m.currency = toUsd(m.currency)!;
+  });
+  await tx.table('counts').toCollection().modify((c: { currency: string }) => {
+    c.currency = toUsd(c.currency)!;
+  });
+  // عملة USDT تُخفى (لا تُحذف)، ويُضاف الدرهم المغربي
+  const usdt = await tx.table('currencies').get('USDT');
+  if (usdt) await tx.table('currencies').update('USDT', { active: false });
+  if (!(await tx.table('currencies').get('MAD'))) await tx.table('currencies').add(MAD);
+  // طرق جديدة شائعة
+  const methods = (await tx.table('methods').toArray()) as Method[];
+  let order = Math.max(0, ...methods.map((m) => m.order));
+  for (const [name, use] of [['PayPal', 'in'], ['بنك أمريكي', 'in'], ['بنك فلسطين', 'both']] as const) {
+    if (!methods.some((m) => m.name === name)) await tx.table('methods').add({ id: uid(), name, use, active: true, order: ++order });
+  }
+  // أسعار الصرف المحفوظة: USDT>X تصبح USD>X
+  const fx = await tx.table('settings').get('fxRates');
+  if (fx?.value && typeof fx.value === 'object') {
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fx.value as Record<string, unknown>)) {
+      const [a, b] = k.split('>');
+      const nk = `${toUsd(a)}>${toUsd(b)}`;
+      if (toUsd(a) !== toUsd(b) && !(nk in next)) next[nk] = v;
+    }
+    await tx.table('settings').put({ key: 'fxRates', value: next });
+  }
+}
 
 /** ترحيل الإصدار 4: يضيف ما ينقص فقط (لا يغيّر ولا يحذف شيئاً) */
 export async function addV4Defaults(tx: Transaction) {
@@ -180,10 +239,10 @@ export async function seedIfEmpty(database: SarrafDB = db) {
       await database.currencies.bulkAdd([
         { code: 'ILS', name: 'شيكل', symbol: '₪', decimals: 2, active: true, order: 1 },
         { code: 'USD', name: 'دولار', symbol: '$', decimals: 2, active: true, order: 2 },
-        USDT,
         { code: 'JOD', name: 'دينار', symbol: 'د.أ', decimals: 3, active: true, order: 4 },
         { code: 'EUR', name: 'يورو', symbol: '€', decimals: 2, active: true, order: 5 },
         EGP,
+        MAD,
       ]);
     }
     if ((await database.methods.count()) === 0) {

@@ -90,6 +90,39 @@ function CommissionSection() {
 }
 
 // ───────── طرق الاستلام والتحويل ─────────
+/** التكلفة الافتراضية لطريقة: نسبة عند الاستلام (الوسيط) ونسبة عند التحويل (الرسوم) */
+function MethodFees({ method, onDone }: { method: Method; onDone: () => void }) {
+  const toast = useToast();
+  const [inFee, setInFee] = useState(method.inFeeBp ? formatPercent(method.inFeeBp) : '');
+  const [outFee, setOutFee] = useState(method.outFeeBp ? formatPercent(method.outFeeBp) : '');
+  const save = async () => {
+    const a = inFee.trim() ? parsePercent(inFee) : null;
+    const b = outFee.trim() ? parsePercent(outFee) : null;
+    if ((inFee.trim() && a == null) || (outFee.trim() && b == null)) return toast('نسبة غير صالحة', 'error');
+    await db.methods.update(method.id, { inFeeBp: a || null, outFeeBp: b || null });
+    await logAudit({ entity: 'settings', entityId: method.id, action: 'method-fees', details: `${method.name}: استلام ${inFee || 0}% · تحويل ${outFee || 0}%` });
+    toast('حُفظت تكلفة الطريقة');
+    onDone();
+  };
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      {method.use !== 'out' && (
+        <Field label="عمولة الوسيط عند الاستلام %">
+          <MoneyInput value={inFee} onChange={(e) => setInFee(e.target.value)} placeholder="0" />
+        </Field>
+      )}
+      {method.use !== 'in' && (
+        <Field label="رسوم التحويل عند الإخراج %">
+          <MoneyInput value={outFee} onChange={(e) => setOutFee(e.target.value)} placeholder="0" />
+        </Field>
+      )}
+      <button className="btn-outline col-span-2 py-2" onClick={save}>
+        حفظ تكلفة {method.name}
+      </button>
+    </div>
+  );
+}
+
 const USE_LABEL: Record<Method['use'], string> = { in: 'استلام', out: 'تحويل', both: 'الاثنين' };
 
 function MethodsSection() {
@@ -97,6 +130,7 @@ function MethodsSection() {
   const toast = useToast();
   const [name, setName] = useState('');
   const [use, setUse] = useState<Method['use']>('both');
+  const [editing, setEditing] = useState<string | null>(null);
   const add = async () => {
     const n = name.trim();
     if (!n) return;
@@ -116,11 +150,23 @@ function MethodsSection() {
   const cycle = (m: Method) => db.methods.update(m.id, { use: m.use === 'both' ? 'in' : m.use === 'in' ? 'out' : 'both' });
   return (
     <Section id="methods" title="طرق الاستلام والتحويل">
-      <p className="mb-3 text-sm text-muted">USDT، بنك، نقدي، ويسترن… أضف أي طريقة تتعامل بها. اضغط على النوع لتغييره.</p>
+      <p className="mb-3 text-sm text-muted">
+        أضف أي طريقة تتعامل بها، واضغط على النوع لتغييره. اضغط على اسم الطريقة لتحديد <b>تكلفتها الافتراضية</b> (عمولة الوسيط عند الاستلام، أو رسوم التحويل عند الإخراج)، فتُعبّأ تلقائياً في كل عملية.
+      </p>
       <div className="space-y-1">
         {methods.map((m, i) => (
-          <div key={m.id} className={cx('flex items-center gap-2 rounded-2xl px-2 py-1.5', !m.active && 'opacity-50')}>
-            <span className="flex-1 font-bold">{m.name}</span>
+          <div key={m.id} className={cx('rounded-2xl px-2 py-1.5', !m.active && 'opacity-50', editing === m.id && 'bg-paper')}>
+          <div className="flex items-center gap-2">
+            <button className="min-w-0 flex-1 text-start" onClick={() => setEditing(editing === m.id ? null : m.id)}>
+              <span className="block font-bold">{m.name}</span>
+              {(m.inFeeBp || m.outFeeBp) && (
+                <span className="block text-xs text-muted">
+                  {m.inFeeBp ? `استلام ${formatPercent(m.inFeeBp)}%` : ''}
+                  {m.inFeeBp && m.outFeeBp ? ' · ' : ''}
+                  {m.outFeeBp ? `تحويل ${formatPercent(m.outFeeBp)}%` : ''}
+                </span>
+              )}
+            </button>
             <button className="rounded-full bg-paper px-3 py-1 text-xs font-bold" onClick={() => cycle(m)}>
               {USE_LABEL[m.use]}
             </button>
@@ -133,6 +179,8 @@ function MethodsSection() {
             <button className="btn-ghost px-2 py-1 text-sm" onClick={() => db.methods.update(m.id, { active: !m.active })}>
               {m.active ? 'إخفاء' : 'إظهار'}
             </button>
+          </div>
+          {editing === m.id && <MethodFees method={m} onDone={() => setEditing(null)} />}
           </div>
         ))}
       </div>
@@ -399,6 +447,7 @@ const AUDIT_LABEL: Record<string, string> = {
   'customer-create': 'زبون جديد',
   'customer-update': 'تعديل زبون',
   'default-commission': 'تغيير العمولة الافتراضية',
+  'method-fees': 'تكلفة طريقة',
   deposit: 'إيداع',
   withdraw: 'سحب',
   adjust: 'تسوية',

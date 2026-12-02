@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useData } from '../data';
 import { useLedger } from '../hooks';
-import { dailyProfit, groupOps, nonZero, summarize, type Amounts } from '../lib/aggregate';
+import { dailyProfit, groupOps, nonZero, opNetProfit, summarize, type Amounts } from '../lib/aggregate';
 import { addDays, endOfDay, fmtDate, fmtDateTime, localDay, monthRange, startOfDay } from '../lib/dates';
 import { formatMoney, formatRate } from '../lib/money';
 import { Chips, Empty, MoneyList, PageTitle, useToast } from '../components/ui';
@@ -50,7 +50,7 @@ export default function Reports() {
     const s = summarize(ops, pays);
     const days: string[] = [];
     for (let d = from; d <= to && days.length < 62; d = addDays(d, 1)) days.push(d);
-    return { ops, pays, s, byCustomer: groupOps(ops, (o) => o.customerName), byMethod: groupOps(ops, (o) => o.method), daily: dailyProfit(ops, pays, days, (iso) => localDay(iso)) };
+    return { ops, pays, s, byCustomer: groupOps(ops, (o) => o.customerName, pays), byMethod: groupOps(ops, (o) => o.method, pays), daily: dailyProfit(ops, pays, days, (iso) => localDay(iso)) };
   }, [allOps, allPays, from, to]);
 
   if (!ready) return null;
@@ -67,7 +67,7 @@ export default function Reports() {
     try {
       const XLSX = await import('xlsx');
       const wb = XLSX.utils.book_new();
-      const curs = [...new Set([...Object.keys(r.s.received), ...Object.keys(r.s.profit), ...Object.keys(r.s.paidOut)])];
+      const curs = [...new Set([...Object.keys(r.s.received), ...Object.keys(r.s.profit), ...Object.keys(r.s.costs), ...Object.keys(r.s.paidOut)])];
       const sheet = (rows: unknown[][], cols: number[], name: string) => {
         const ws = XLSX.utils.aoa_to_sheet(rows);
         ws['!cols'] = cols.map((wch) => ({ wch }));
@@ -80,8 +80,8 @@ export default function Reports() {
           ['عدد العمليات', r.s.opCount],
           ['عدد الزبائن', r.s.customerCount],
           [],
-          ['العملة', 'استلمت', 'العمولات', 'ربح فرق السعر', 'إجمالي الربح', 'حوّلت'],
-          ...curs.map((c) => [cur(c).name, plain(r.s.received[c] ?? 0, c), plain(r.s.commission[c] ?? 0, c), plain(r.s.fxProfit[c] ?? 0, c), plain(r.s.profit[c] ?? 0, c), plain(r.s.paidOut[c] ?? 0, c)]),
+          ['العملة', 'استلمت', 'أخذت من الزبائن', 'التكاليف', 'ربح فرق السعر', 'الربح الصافي', 'حوّلت'],
+          ...curs.map((c) => [cur(c).name, plain(r.s.received[c] ?? 0, c), plain(r.s.commission[c] ?? 0, c), plain(r.s.costs[c] ?? 0, c), plain(r.s.fxProfit[c] ?? 0, c), plain(r.s.profit[c] ?? 0, c), plain(r.s.paidOut[c] ?? 0, c)]),
         ],
         [16, 16, 16, 16, 16, 16],
         'ملخص',
@@ -89,18 +89,18 @@ export default function Reports() {
       sheet([['الزبون', 'عدد العمليات', 'استلمت', 'ربحي'], ...r.byCustomer.map((g) => [g.key, g.count, amountsText(g.received), amountsText(g.profit)])], [22, 12, 28, 24], 'حسب الزبون');
       sheet(
         [
-          ['التاريخ', 'الزبون', 'طبيعة الاستلام', 'طريقة الاستلام', 'المبلغ', 'العملة', 'العمولة', 'المستحق له', 'رقم مرجعي', 'الحالة', 'ملاحظات'],
-          ...r.ops.map((o) => [fmtDateTime(o.date), o.customerName, o.kind ?? '', o.method, plain(o.amount, o.currency), o.currency, plain(o.commission, o.currency), plain(o.due, o.currency), o.reference ?? '', o.status === 'cancelled' ? 'ملغاة' : '', [o.notes, o.cancelReason].filter(Boolean).join(' — ')]),
+          ['التاريخ', 'الزبون', 'طبيعة الاستلام', 'طريقة الاستلام', 'وصلني', 'عملة الاستلام', 'سعر الوسيط', 'بعملة الحساب', 'عملة الحساب', 'أخذت من الزبون', 'عمولة الوسيط', 'تكاليف أخرى', 'ربح العملية', 'المستحق له', 'رقم مرجعي', 'الحالة', 'ملاحظات'],
+          ...r.ops.map((o) => [fmtDateTime(o.date), o.customerName, o.kind ?? '', o.method, plain(o.recvAmount ?? o.amount, o.recvCurrency ?? o.currency), o.recvCurrency ?? o.currency, o.inRate ? Number(formatRate(o.inRate)) : '', plain(o.amount, o.currency), o.currency, plain(o.commission, o.currency), plain(o.inFee ?? 0, o.currency), plain(o.extraCost ?? 0, o.currency), plain(opNetProfit(o, r.pays), o.currency), plain(o.due, o.currency), o.reference ?? '', o.status === 'cancelled' ? 'ملغاة' : '', [o.notes, o.cancelReason].filter(Boolean).join(' — ')]),
         ],
-        [20, 20, 14, 14, 12, 7, 10, 12, 16, 8, 24],
+        [20, 20, 14, 14, 12, 8, 9, 12, 8, 12, 11, 11, 11, 12, 16, 8, 24],
         'العمليات',
       );
       sheet(
         [
-          ['التاريخ', 'الزبون', 'طبيعة التحويل', 'طريقة التحويل', 'المبلغ', 'العملة', 'السعر', 'من رصيده', 'عملة الرصيد', 'ربح فرق السعر', 'الحالة'],
-          ...r.pays.map((p) => [fmtDateTime(p.date), p.customerName, p.kind ?? '', p.method, plain(p.payoutAmount, p.payoutCurrency), p.payoutCurrency, p.rate ? Number(formatRate(p.rate)) : '', plain(p.settled, p.currency), p.currency, p.fxProfit ? plain(p.fxProfit, p.payoutCurrency) : '', p.status === 'cancelled' ? 'ملغاة' : '']),
+          ['التاريخ', 'الزبون', 'طبيعة التحويل', 'طريقة التحويل', 'المبلغ', 'العملة', 'السعر', 'من رصيده', 'عملة الرصيد', 'رسوم التحويل', 'ربح فرق السعر', 'الحالة'],
+          ...r.pays.map((p) => [fmtDateTime(p.date), p.customerName, p.kind ?? '', p.method, plain(p.payoutAmount, p.payoutCurrency), p.payoutCurrency, p.rate ? Number(formatRate(p.rate)) : '', plain(p.settled, p.currency), p.currency, p.fee ? plain(p.fee, p.currency) : '', p.fxProfit ? plain(p.fxProfit, p.payoutCurrency) : '', p.status === 'cancelled' ? 'ملغاة' : '']),
         ],
-        [20, 20, 14, 14, 12, 7, 8, 12, 8, 12, 8],
+        [20, 20, 14, 14, 12, 7, 8, 12, 8, 11, 12, 8],
         'التحويلات',
       );
       wb.Workbook = { Views: [{ RTL: true }] };

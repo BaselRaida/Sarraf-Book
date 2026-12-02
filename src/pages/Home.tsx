@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { useData } from '../data';
 import { useLedger } from '../hooks';
-import { cashBalances, customerBalances, dailyProfit, nonZero, summarize, totalOwed } from '../lib/aggregate';
+import { cashBalances, customerBalances, dailyProfit, nonZero, opNetProfit, summarize, totalOwed } from '../lib/aggregate';
 import { addDays, fmtDate, fmtSmart, localDay } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { listDrafts } from '../lib/draft';
@@ -40,7 +40,7 @@ export default function Home() {
       let r = byCustomer.get(o.customerId);
       if (!r) byCustomer.set(o.customerId, (r = { id: o.customerId, name: o.customerName, count: 0, profit: {} }));
       r.count++;
-      r.profit[o.currency] = (r.profit[o.currency] ?? 0) + o.commission;
+      r.profit[o.currency] = (r.profit[o.currency] ?? 0) + opNetProfit(o, payments);
     }
     return {
       sToday,
@@ -242,8 +242,8 @@ export default function Home() {
                   <Meta className="block text-sm leading-snug text-muted" items={[fmtSmart(o.date), o.method]} />
                 </div>
                 <div className="text-end">
-                  <Money value={o.amount} currency={o.currency} className="block font-bold" />
-                  <Money value={o.commission} currency={o.currency} tone="income" className="text-sm font-bold" />
+                  <Money value={o.recvAmount ?? o.amount} currency={o.recvCurrency ?? o.currency} className="block font-bold" />
+                  <Money value={opNetProfit(o, payments)} currency={o.currency} tone="income" className="text-sm font-bold" />
                 </div>
               </button>
             ))}

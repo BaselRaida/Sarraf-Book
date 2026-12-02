@@ -72,3 +72,84 @@ export function deriveRate(due: number, decimals: number, payout: number, payout
   const den = BigInt(due) * 10n ** BigInt(payoutDecimals);
   return Number(divRound(num, den));
 }
+
+// ═══════════ الصفقة: ما وصلني ← ما أخذته من الزبون ← تكاليفي ← ربحي الصافي ═══════════
+
+/** رسم/تكلفة: نسبة (نقاط أساس) من أساس معيّن، أو مبلغ ثابت بعملة الحساب. */
+export interface Fee {
+  mode: 'percent' | 'fixed';
+  value: number; // percent: نقاط أساس (3% = 300) — fixed: بأصغر وحدة
+}
+
+export function feeOf(base: number, fee: Fee | null | undefined): number {
+  if (!fee || base <= 0 || fee.value <= 0) return fee?.mode === 'fixed' ? Math.max(0, fee.value) : 0;
+  return fee.mode === 'percent' ? applyBasisPoints(base, fee.value) : fee.value;
+}
+
+/**
+ * طريقة تسعير الزبون:
+ * - percent: نسبة من المبلغ (العمولة المعتادة)
+ * - fixed: مبلغ ثابت
+ * - rate: سعر صرف للزبون (مثلاً 15 درهم = 1$) — الربح في فرق السعر عن سعر الوسيط
+ */
+export type PricingMode = 'percent' | 'fixed' | 'rate';
+
+export interface DealInput {
+  received: number; // المبلغ الذي وصلني بعملة الاستلام
+  recvDecimals: number;
+  convert: boolean; // هل تتحوّل عملة الاستلام إلى عملة حساب أخرى (مثلاً درهم ← دولار)
+  accountDecimals: number;
+  inRate: number | null; // سعر الوسيط: كم من عملة الاستلام مقابل 1 من عملة الحساب (× 1e6)
+  pricing: PricingMode;
+  pricingValue: number | null; // percent: نقاط أساس — fixed: مبلغ — rate: سعر الزبون × 1e6
+  inFee: Fee | null; // عمولة الوسيط على الاستلام (من المبلغ بعملة الحساب)
+  extraCost: number; // تكاليف أخرى ثابتة بعملة الحساب
+}
+
+export interface DealResult {
+  gross: number; // ما وصلني فعلياً بعملة الحساب (قبل التكاليف)
+  due: number; // المستحق للزبون بعملة الحساب
+  charged: number; // ما أخذته من الزبون = gross − due
+  inFee: number; // عمولة الوسيط
+  extraCost: number;
+  profit: number; // ربحي من الصفقة قبل رسوم التحويل = charged − inFee − extraCost (قد يكون سالباً = خسارة)
+  ok: boolean;
+}
+
+export function calcDeal(d: DealInput): DealResult {
+  const bad: DealResult = { gross: 0, due: 0, charged: 0, inFee: 0, extraCost: 0, profit: 0, ok: false };
+  if (d.received <= 0) return bad;
+  if (d.convert && !d.inRate) return bad;
+  const gross = d.convert ? convertBack(d.received, d.accountDecimals, d.recvDecimals, d.inRate!) : d.received;
+  let due: number;
+  if (d.pricing === 'rate') {
+    if (!d.pricingValue) return { ...bad, gross };
+    due = convertBack(d.received, d.accountDecimals, d.recvDecimals, d.pricingValue);
+  } else if (d.pricing === 'percent') {
+    due = gross - applyBasisPoints(gross, Math.max(0, d.pricingValue ?? 0));
+  } else {
+    due = gross - Math.max(0, d.pricingValue ?? 0);
+  }
+  due = Math.max(0, due);
+  const charged = gross - due;
+  const inFee = feeOf(gross, d.inFee);
+  const extraCost = Math.max(0, d.extraCost);
+  return { gross, due, charged, inFee, extraCost, profit: charged - inFee - extraCost, ok: true };
+}
+
+// ═══════════ سعر القص (للعملات الأجنبية غير الدولار والشيكل) ═══════════
+
+/** العملات «المحلية» التي نتعامل معها بالعمولة؛ غيرها (درهم، جنيه، دينار، يورو…) بسعر القص */
+export const HOME_CURRENCIES = ['USD', 'ILS'];
+export const isForeign = (code: string) => !HOME_CURRENCIES.includes(code);
+
+/**
+ * ربح القص عند التحويل للزبون بعملة أجنبية، محسوباً بعملة الحساب (دولار):
+ * ما خُصم من رصيد الزبون − كلفة المبلغ المحوَّل عليّ بسعر الوسيط.
+ * مثال: مستحق 100$، أعطيته 4,800 جنيه (قص 48)، والوسيط يعطيني 50 جنيه لكل 1$
+ * ← كلفتها 96$ ← ربحي 4$.
+ */
+export function cutProfit(settled: number, accountDecimals: number, payoutAmount: number, payoutDecimals: number, myRate: number | null | undefined): number {
+  if (!myRate || payoutAmount <= 0) return 0;
+  return settled - convertBack(payoutAmount, accountDecimals, payoutDecimals, myRate);
+}

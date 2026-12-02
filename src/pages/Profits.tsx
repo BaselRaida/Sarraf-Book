@@ -40,7 +40,7 @@ export default function Profits() {
         { label: 'هذه السنة', v: within(localDay(new Date(now.getFullYear(), 0, 1))) },
       ],
       months: monthlyProfit(ops, payments, (iso) => localDay(iso).slice(0, 7)).reverse(), // الأحدث أولاً
-      byCustomer: groupOps(ops, (o) => `${o.customerId}|${o.customerName}`),
+      byCustomer: groupOps(ops, (o) => `${o.customerId}|${o.customerName}`, payments),
     };
   }, [ops, payments]);
 
@@ -73,7 +73,7 @@ export default function Profits() {
         <>
           {/* الإجمالي المتراكم */}
           <section className="hero rounded-[28px] p-5 shadow-[0_12px_30px_-12px_rgb(var(--shadow)/0.6)]">
-            <p className="text-sm font-medium opacity-85">أرباحي المتراكمة</p>
+            <p className="text-sm font-medium opacity-85">أرباحي الصافية المتراكمة</p>
             <div className="mt-1 text-[2rem] font-bold leading-tight text-gold">
               <MoneyList values={d.total.profit} vertical />
             </div>
@@ -81,18 +81,22 @@ export default function Profits() {
               من <span className="num">{d.total.opCount}</span> عملية و<span className="num">{d.total.customerCount}</span> زبون
               {d.first && <> · منذ {fmtDate(d.first)}</>}
             </p>
-            {nonZero(d.total.fxProfit).length > 0 && (
-              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/15 pt-3 text-sm">
-                <div>
-                  <p className="opacity-75">من العمولات</p>
-                  <MoneyList values={d.total.commission} className="font-semibold" vertical />
-                </div>
-                <div>
-                  <p className="opacity-75">من فرق الأسعار</p>
-                  <MoneyList values={d.total.fxProfit} className="font-semibold" vertical />
-                </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/15 pt-3 text-sm">
+              <div>
+                <p className="opacity-75">أخذت من الزبائن</p>
+                <MoneyList values={d.total.commission} className="font-semibold" vertical />
               </div>
-            )}
+              <div>
+                <p className="opacity-75">− تكاليفي (وسطاء ورسوم)</p>
+                <MoneyList values={d.total.costs} className="font-semibold" vertical empty="0" />
+              </div>
+              {nonZero(d.total.fxProfit).length > 0 && (
+                <div className="col-span-2">
+                  <p className="opacity-75">+ ربح فرق الأسعار</p>
+                  <MoneyList values={d.total.fxProfit} className="font-semibold" />
+                </div>
+              )}
+            </div>
           </section>
 
           {/* الفترات */}

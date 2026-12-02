@@ -4,17 +4,21 @@ import { db, setSetting } from '../db/db';
 import { createPayment, ensureMethod } from '../db/ops';
 import { useData } from '../data';
 import { nonZero, type Amounts } from '../lib/aggregate';
-import { calcPayout } from '../lib/calc';
+import { calcPayout, feeOf } from '../lib/calc';
 import { fromLocalInput, toLocalInput } from '../lib/dates';
 import { useDraft } from '../lib/draft';
 import { FX_MEMORY_KEY, recallRate, rememberRate, type FxMemory } from '../lib/fxMemory';
-import { formatRate, parseMoney, parseRate, toInputString } from '../lib/money';
+import { formatPercent, formatRate, parseMoney, parsePercent, parseRate, toInputString } from '../lib/money';
 import type { Customer } from '../lib/types';
 import { Chips, DateField, DraftNotice, Field, FreeChoice, Modal, Money, MoneyInput, useToast } from './ui';
 
 /** تسليم دفعة لزبون من رصيده (كامل الرصيد أو جزء، بأي عملة). */
 export default function PaymentSheet({ customer, balance, onClose }: { customer: Customer; balance: Amounts; onClose: () => void }) {
-  const { activeCurrencies, outMethods, cur } = useData();
+  const { activeCurrencies, outMethods, methods, cur } = useData();
+  const methodFee = (n: string) => {
+    const bp = methods.find((m) => m.name === n.trim())?.outFeeBp;
+    return bp ? formatPercent(bp) : '';
+  };
   const toast = useToast();
   const fxMemo = useLiveQuery(async () => ((await db.settings.get(FX_MEMORY_KEY))?.value as FxMemory | undefined) ?? {}, []);
   const owed = nonZero(balance).filter(([, v]) => v > 0);
@@ -28,10 +32,12 @@ export default function PaymentSheet({ customer, balance, onClose }: { customer:
   const [amountStr, setAmountStr] = useState('');
   const [date, setDate] = useState(toLocalInput());
   const [notes, setNotes] = useState('');
+  const [feeMode, setFeeMode] = useState<'percent' | 'fixed'>('percent');
+  const [feeStr, setFeeStr] = useState(() => methodFee(outMethods[0]?.name ?? ''));
   const [saving, setSaving] = useState(false);
 
   // المسودة لكل زبون: لا يضيع ما كُتب إن أُغلقت النافذة أو التطبيق
-  const draftValue = useMemo(() => ({ from, to, method, kind, full, rateStr, amountStr, date, notes }), [from, to, method, kind, full, rateStr, amountStr, date, notes]);
+  const draftValue = useMemo(() => ({ from, to, method, kind, full, rateStr, amountStr, date, notes, feeMode, feeStr }), [from, to, method, kind, full, rateStr, amountStr, date, notes, feeMode, feeStr]);
   type D = typeof draftValue;
   const draft = useDraft<D>(
     'payment:' + customer.id,
@@ -46,6 +52,8 @@ export default function PaymentSheet({ customer, balance, onClose }: { customer:
       setAmountStr(d.amountStr);
       setDate(d.date);
       setNotes(d.notes);
+      if (d.feeMode) setFeeMode(d.feeMode);
+      if (d.feeStr != null) setFeeStr(d.feeStr);
     },
     (d) => !!(d && ((!d.full && d.amountStr.trim()) || d.notes.trim() || d.kind.trim() || (d.from !== d.to && d.rateStr.trim()))),
   );
@@ -61,6 +69,12 @@ export default function PaymentSheet({ customer, balance, onClose }: { customer:
     [due, fc.decimals, full, same, tc.decimals, rate, partial],
   );
 
+  const feeObj = feeStr.trim() ? (() => {
+    const v = feeMode === 'percent' ? parsePercent(feeStr) : parseMoney(feeStr, fc.decimals);
+    return v == null ? null : { mode: feeMode, value: v };
+  })() : null;
+  const fee = r.ok ? feeOf(r.settled, feeObj) : 0;
+
   const changeTo = (code: string) => {
     setTo(code);
     const m = recallRate(fxMemo, from, code);
@@ -69,6 +83,7 @@ export default function PaymentSheet({ customer, balance, onClose }: { customer:
 
   const save = async () => {
     if (!method.trim()) return toast('اختر أو اكتب طريقة التحويل', 'error');
+    if (feeStr.trim() && !feeObj) return toast('رسوم غير صالحة', 'error');
     if (!r.ok || r.payoutAmount <= 0) return toast(!same && !rate ? 'أدخل سعر التحويل' : 'أدخل المبلغ', 'error');
     setSaving(true);
     try {
@@ -77,6 +92,9 @@ export default function PaymentSheet({ customer, balance, onClose }: { customer:
         date: fromLocalInput(date),
         currency: from,
         settled: r.settled,
+        fee,
+        feeMode: feeObj?.mode,
+        feeBp: feeObj?.mode === 'percent' ? feeObj.value : undefined,
         payoutCurrency: to,
         payoutAmount: r.payoutAmount,
         rate: same ? undefined : rate!,
@@ -147,7 +165,40 @@ export default function PaymentSheet({ customer, balance, onClose }: { customer:
           <Chips small value={to} onChange={changeTo} options={activeCurrencies.map((c) => ({ value: c.code, label: c.name }))} />
         </div>
         <FreeChoice label="طبيعة التحويل" value={kind} options={[...new Set([...(pastKinds ?? []), 'تحويل', 'تسليم كاش', 'دفعة'])].slice(0, 8)} onChange={setKind} />
-        <FreeChoice label="عن طريق" value={method} options={outMethods.map((m) => m.name)} onChange={setMethod} placeholder="مثلاً: بنك القدس، كاش…" />
+        <FreeChoice
+          label="عن طريق"
+          value={method}
+          options={outMethods.map((m) => m.name)}
+          onChange={(v) => {
+            if (!feeStr.trim() || feeStr === methodFee(method)) {
+              setFeeStr(methodFee(v));
+              setFeeMode('percent');
+            }
+            setMethod(v);
+          }}
+          placeholder="مثلاً: بنك القدس، كاش…"
+        />
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="label mb-0">رسوم التحويل (عليّ)</span>
+            <Chips
+              small
+              value={feeMode}
+              onChange={(m) => {
+                setFeeMode(m);
+                setFeeStr('');
+              }}
+              options={[
+                { value: 'percent', label: '%' },
+                { value: 'fixed', label: fc.symbol },
+              ]}
+            />
+          </div>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+            <MoneyInput value={feeStr} onChange={(e) => setFeeStr(e.target.value)} placeholder="0" />
+            <span className="min-w-[5rem] text-end text-sm font-semibold text-muted">{fee > 0 ? <>− <Money value={fee} currency={from} /></> : 'لا شيء'}</span>
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           {!same && (
             <Field label={`السعر: 1 ${fc.symbol} =`}>

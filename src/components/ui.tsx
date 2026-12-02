@@ -69,14 +69,18 @@ export function Chips<T extends string>({ options, value, onChange, className, s
  * اختيار حر: أزرار للخيارات المحفوظة + خانة لكتابة أي قيمة جديدة.
  * ما يُكتب يُحفظ ويظهر كخيار في المرة القادمة.
  */
-export function FreeChoice({ label, value, options, onChange, placeholder, error }: { label: ReactNode; value: string; options: string[]; onChange: (v: string) => void; placeholder?: string; error?: string | null }) {
+export function FreeChoice({ label, value, options, onChange, placeholder, error, limit }: { label: ReactNode; value: string; options: string[]; onChange: (v: string) => void; placeholder?: string; error?: string | null; limit?: number }) {
   const custom = !!value && !options.includes(value);
   const [typing, setTyping] = useState(custom);
+  const [all, setAll] = useState(false);
+  // الأكثر استخداماً أولاً (الترتيب يأتي من الصفحة)، ويُعرض المختار دائماً حتى لو كان خارج الحد
+  const shown = !limit || all || options.length <= limit + 1 ? options : [...options.slice(0, limit), ...(options.indexOf(value) >= limit ? [value] : [])];
+  const hidden = options.length - shown.length;
   return (
     <div>
       <span className="label">{label}</span>
       <div className="flex flex-wrap gap-2">
-        {options.map((o) => (
+        {shown.map((o) => (
           <button
             key={o}
             type="button"
@@ -89,6 +93,11 @@ export function FreeChoice({ label, value, options, onChange, placeholder, error
             {o}
           </button>
         ))}
+        {hidden > 0 && (
+          <button type="button" className="chip border-dashed px-3 py-1.5 text-muted" onClick={() => setAll(true)}>
+            المزيد ({hidden}) ▾
+          </button>
+        )}
         <button type="button" className={cx('chip px-3 py-1.5', (typing || custom) && 'chip-on')} onClick={() => setTyping(true)}>
           ✎ أخرى
         </button>

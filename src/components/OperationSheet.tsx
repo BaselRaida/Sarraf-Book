@@ -5,6 +5,7 @@ import { db } from '../db/db';
 import { cancelOperation } from '../db/ops';
 import { useData } from '../data';
 import { fmtDateTime } from '../lib/dates';
+import { opNetProfit } from '../lib/aggregate';
 import { formatPercent, formatRate } from '../lib/money';
 import { Avatar, CancelledBadge, Field, Meta, Modal, Money, useToast } from './ui';
 import { Icon } from './icons';
@@ -52,6 +53,9 @@ export default function OperationSheet({ id, onClose }: { id: string | null; onC
     }
   };
   const live = (pays ?? []).filter((p) => p.status === 'active');
+  const payFees = live.filter((p) => p.currency === op.currency).reduce((a, p) => a + (p.fee ?? 0), 0);
+  const rateProfits = live.filter((p) => p.currency === op.currency).reduce((a, p) => a + (p.rateProfit ?? 0), 0);
+  const net = opNetProfit(op, pays ?? []);
   const settled = live.reduce((a, p) => a + p.settled, 0);
 
   return (
@@ -95,18 +99,70 @@ export default function OperationSheet({ id, onClose }: { id: string | null; onC
       </Link>
 
       <div className="hero mb-4 rounded-3xl p-4">
-        <p className="text-sm font-medium opacity-85">استلمت{op.kind ? ` (${op.kind})` : ''} عن طريق {op.method}</p>
-        <Money value={op.amount} currency={op.currency} className="text-3xl font-bold" />
-        <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/15 pt-3">
-          <div>
-            <p className="text-xs font-medium opacity-80">ربحي {op.commissionMode === 'percent' && op.commissionBp != null && `(${formatPercent(op.commissionBp)}%)`}</p>
-            <Money value={op.commission} currency={op.currency} className="text-lg font-bold text-gold" />
+        <p className="text-sm font-medium opacity-85">
+          <Meta items={['وصلني', op.method, op.kind]} />
+        </p>
+        <Money value={op.recvAmount ?? op.amount} currency={op.recvCurrency ?? op.currency} className="text-3xl font-bold" />
+        {op.inRate && (op.recvCurrency ?? op.currency) !== op.currency && (
+          <p className="mt-1 text-sm opacity-85">
+            بسعر الوسيط <span className="num">{formatRate(op.inRate)}</span> = <Money value={op.amount} currency={op.currency} className="font-bold" />
+          </p>
+        )}
+        <dl className="mt-3 space-y-1 border-t border-white/15 pt-3 text-sm">
+          <div className="flex justify-between">
+            <dt className="opacity-80">
+              آخذ من الزبون
+              {op.pricingMode === 'rate' && op.customerRate ? ` (سعر ${formatRate(op.customerRate)})` : op.commissionMode === 'percent' && op.commissionBp != null ? ` (${formatPercent(op.commissionBp)}%)` : ''}
+            </dt>
+            <dd>
+              <Money value={op.commission} currency={op.currency} className="font-bold" />
+            </dd>
           </div>
-          <div>
-            <p className="text-xs font-medium opacity-80">المستحق له</p>
-            <Money value={op.due} currency={op.currency} className="text-lg font-bold" />
+          {(op.inFee ?? 0) > 0 && (
+            <div className="flex justify-between opacity-85">
+              <dt>− عمولة الوسيط{op.inFeeBp ? ` (${formatPercent(op.inFeeBp)}%)` : ''}</dt>
+              <dd>
+                <Money value={op.inFee!} currency={op.currency} />
+              </dd>
+            </div>
+          )}
+          {rateProfits !== 0 && (
+            <div className="flex justify-between opacity-85">
+              <dt>+ ربح القص / فرق السعر</dt>
+              <dd>
+                <Money value={rateProfits} currency={op.currency} />
+              </dd>
+            </div>
+          )}
+          {payFees > 0 && (
+            <div className="flex justify-between opacity-85">
+              <dt>− رسوم التحويل</dt>
+              <dd>
+                <Money value={payFees} currency={op.currency} />
+              </dd>
+            </div>
+          )}
+          {(op.extraCost ?? 0) > 0 && (
+            <div className="flex justify-between opacity-85">
+              <dt>− تكاليف أخرى</dt>
+              <dd>
+                <Money value={op.extraCost!} currency={op.currency} />
+              </dd>
+            </div>
+          )}
+          <div className="flex justify-between border-t border-white/15 pt-2">
+            <dt className="font-bold">{net < 0 ? 'خسارتي الصافية' : 'ربحي الصافي'}</dt>
+            <dd>
+              <Money value={Math.abs(net)} currency={op.currency} className="text-lg font-bold text-gold" />
+            </dd>
           </div>
-        </div>
+          <div className="flex justify-between opacity-85">
+            <dt>المستحق له</dt>
+            <dd>
+              <Money value={op.due} currency={op.currency} className="font-semibold" />
+            </dd>
+          </div>
+        </dl>
       </div>
 
       {cancelMode && (
@@ -138,6 +194,16 @@ export default function OperationSheet({ id, onClose }: { id: string | null; onC
                   !!p.fxProfit && (
                     <>
                       ربح فرق السعر <Money value={p.fxProfit} currency={p.payoutCurrency} tone="income" />
+                    </>
+                  ),
+                  !!p.rateProfit && (
+                    <>
+                      ربح القص <Money value={p.rateProfit} currency={p.currency} tone="income" />
+                    </>
+                  ),
+                  !!p.fee && (
+                    <>
+                      رسوم <Money value={p.fee} currency={p.currency} />
                     </>
                   ),
                 ]}

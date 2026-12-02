@@ -19,7 +19,7 @@ import {
   type OperationInput,
   type PaymentInput,
 } from './ops';
-import { cashBalances, customerBalances, dailyProfit, groupOps, monthlyProfit, summarize, totalOwed } from '../lib/aggregate';
+import { cashBalances, customerBalances, dailyProfit, groupOps, monthlyProfit, opNetProfit, summarize, totalOwed } from '../lib/aggregate';
 
 let db: SarrafDB;
 let n = 0;
@@ -227,7 +227,7 @@ describe('الترحيل والنسخ الاحتياطي', () => {
 
     const v2 = new SarrafDB(name);
     await v2.open();
-    expect(v2.verno).toBe(4);
+    expect(v2.verno).toBe(6);
     const [customers, ops, pays, mv, methods, curr] = await Promise.all([
       v2.customers.toArray(),
       v2.operations.toArray(),
@@ -257,7 +257,7 @@ describe('الترحيل والنسخ الاحتياطي', () => {
     await seedIfEmpty(db);
     await createOperation('أ', op(), pay(), db);
     const backup = JSON.parse(JSON.stringify(await exportBackup(db)));
-    expect(backup.version).toBe(4);
+    expect(backup.version).toBe(6);
     const other = new SarrafDB(`restore-${++n}`);
     await importBackup(backup, other);
     expect(await other.operations.count()).toBe(1);
@@ -286,12 +286,12 @@ describe('الطرق والنوع الحر', () => {
   it('ensureMethod يضيف الطريقة الجديدة مرة واحدة ويوسّع استخدامها', async () => {
     await seedIfEmpty(db);
     const before = await db.methods.count();
-    await ensureMethod('  بنك فلسطين ', 'in', db);
-    await ensureMethod('بنك فلسطين', 'in', db);
+    await ensureMethod('  بنك القاهرة ', 'in', db);
+    await ensureMethod('بنك القاهرة', 'in', db);
     expect(await db.methods.count()).toBe(before + 1);
-    const m = (await db.methods.toArray()).find((x) => x.name === 'بنك فلسطين')!;
+    const m = (await db.methods.toArray()).find((x) => x.name === 'بنك القاهرة')!;
     expect(m).toMatchObject({ use: 'in', active: true });
-    await ensureMethod('بنك فلسطين', 'out', db);
+    await ensureMethod('بنك القاهرة', 'out', db);
     expect((await db.methods.get(m.id))?.use).toBe('both');
     await ensureMethod('   ', 'in', db);
     expect(await db.methods.count()).toBe(before + 1);
@@ -318,5 +318,94 @@ describe('الأرباح المتراكمة', () => {
     expect(rows[0].cumulative).toEqual({ USDT: 2000 });
     expect(rows[1].cumulative).toEqual({ USDT: 3000, ILS: 700 });
     expect(rows[2].cumulative).toEqual({ USDT: 3000, ILS: 2200 });
+  });
+});
+
+describe('ترحيل الإصدار 5: USDT = دولار', () => {
+  it('يدمج USDT في USD ويحفظ الأرصدة والأرباح كما هي', async () => {
+    const name = `v4-${++n}`;
+    const v4 = new Dexie(name);
+    v4.version(4).stores({
+      transfers: 'id, date, status, currency, provider, referenceNo, recipientName, senderName, paidAt',
+      rules: 'id, order',
+      providers: 'id, name, order',
+      currencies: 'code, order',
+      movements: 'id, date, currency, type, transferId, groupId',
+      counts: 'id, date, currency',
+      audit: 'id, at, entity, entityId',
+      settings: 'key',
+      customers: 'id, name, updatedAt',
+      operations: 'id, date, customerId, status, currency, method',
+      payments: 'id, date, customerId, operationId, status, payoutCurrency, method',
+      methods: 'id, name, order',
+    });
+    await v4.open();
+    const now = '2026-11-20T10:00:00.000Z';
+    await v4.table('currencies').bulkAdd([
+      { code: 'USD', name: 'دولار', symbol: '$', decimals: 2, active: true, order: 2 },
+      { code: 'USDT', name: 'USDT', symbol: 'USDT', decimals: 2, active: true, order: 3 },
+    ]);
+    await v4.table('customers').add({ id: 'c1', name: 'أ', createdAt: now, updatedAt: now });
+    await v4.table('operations').bulkAdd([
+      { id: 'o1', date: now, customerId: 'c1', customerName: 'أ', method: 'USDT', amount: 100000, currency: 'USDT', commissionMode: 'percent', commissionBp: 500, commission: 5000, due: 95000, status: 'active', createdAt: now, updatedAt: now },
+      { id: 'o2', date: now, customerId: 'c1', customerName: 'أ', method: 'ويسترن يونيون', amount: 50000, currency: 'USD', commissionMode: 'fixed', commission: 1000, due: 49000, status: 'active', createdAt: now, updatedAt: now },
+    ]);
+    await v4.table('payments').add({ id: 'p1', date: now, customerId: 'c1', customerName: 'أ', operationId: 'o1', currency: 'USDT', settled: 95000, payoutCurrency: 'USDT', payoutAmount: 95000, method: 'USDT', status: 'active', createdAt: now, updatedAt: now });
+    await v4.table('movements').add({ id: 'm1', date: now, type: 'deposit', currency: 'USDT', amount: 20000 });
+    await v4.table('settings').put({ key: 'fxRates', value: { 'USDT>ILS': { payoutRate: 3_600_000, at: now }, 'USD>ILS': { payoutRate: 3_650_000, at: now } } });
+    v4.close();
+
+    const v5 = new SarrafDB(name);
+    await v5.open();
+    expect(v5.verno).toBe(6);
+    const [ops, pays, mv, curr, methods, fx] = await Promise.all([v5.operations.toArray(), v5.payments.toArray(), v5.movements.toArray(), v5.currencies.toArray(), v5.methods.toArray(), v5.settings.get('fxRates')]);
+    expect(ops.every((o) => o.currency === 'USD')).toBe(true);
+    expect(ops.find((o) => o.id === 'o1')).toMatchObject({ method: 'USDT', recvCurrency: 'USD', recvAmount: 100000, profit: 5000, inFee: 0, pricingMode: 'percent' });
+    expect(pays[0]).toMatchObject({ currency: 'USD', payoutCurrency: 'USD', fee: 0 });
+    expect(mv[0].currency).toBe('USD');
+    expect(curr.find((c) => c.code === 'USDT')?.active).toBe(false); // مخفية لا محذوفة
+    expect(curr.map((c) => c.code)).toContain('MAD');
+    expect(methods.map((m) => m.name)).toEqual(expect.arrayContaining(['PayPal', 'بنك أمريكي', 'بنك فلسطين']));
+    expect(Object.keys(fx!.value as object)).toEqual(['USD>ILS']); // لا تكرار بعد الدمج
+    // الرصيد والربح موحّدان بالدولار
+    expect(customerBalances(ops, pays).get('c1')).toEqual({ USD: 49000 });
+    expect(summarize(ops, pays).profit).toEqual({ USD: 6000 });
+    expect(cashBalances(mv, ops, pays)).toEqual({ USD: 20000 + 150000 - 95000 });
+    v5.close();
+  });
+});
+
+describe('الربح الصافي مع التكاليف', () => {
+  it('ويسترن 1000$ − 10% − وسيط 3% − رسوم بنك 2% = 52$', async () => {
+    const { customer } = await createOperation(
+      'س',
+      op({ method: 'ويسترن يونيون', amount: 100000, currency: 'USD', recvAmount: 100000, recvCurrency: 'USD', commission: 10000, due: 90000, inFee: 3000, extraCost: 0, profit: 7000 }),
+      pay({ currency: 'USD', settled: 90000, payoutCurrency: 'ILS', payoutAmount: 324000, rate: 3_600_000, fee: 1800, method: 'تحويل بنكي' }),
+      db,
+    );
+    const s = await state();
+    const sum = summarize(s.ops, s.pays);
+    expect(sum.commission).toEqual({ USD: 10000 });
+    expect(sum.costs).toEqual({ USD: 4800 });
+    expect(sum.profit).toEqual({ USD: 5200 });
+    expect(s.bal.get(customer.id)).toEqual({ USD: 0 });
+    // الصندوق: وصلني 970$ بعد الوسيط، دفعت 18$ رسوماً، وخرج 3240₪
+    expect(s.cash).toEqual({ USD: 97000 - 1800, ILS: -324000 });
+    expect(monthlyProfit(s.ops, s.pays, (iso) => iso.slice(0, 7))[0]).toMatchObject({ commission: { USD: 10000 }, costs: { USD: 4800 }, profit: { USD: 5200 } });
+  });
+});
+
+describe('ربح القص في المجاميع', () => {
+  it('تحويل 100$ جنيهاً بقص 48 والوسيط 50: الربح 4$ بالدولار (لا بالجنيه)', async () => {
+    const { op: o } = await createOperation(
+      'م',
+      op({ method: 'PayPal', amount: 10000, currency: 'USD', recvAmount: 10000, recvCurrency: 'USD', commission: 0, due: 10000, profit: 0 }),
+      pay({ currency: 'USD', settled: 10000, payoutCurrency: 'EGP', payoutAmount: 480000, rate: 48_000_000, marketRate: 50_000_000, rateProfit: 400, method: 'فودافون كاش' }),
+      db,
+    );
+    const s = await state();
+    expect(summarize(s.ops, s.pays).profit).toEqual({ USD: 400 });
+    expect(opNetProfit(s.ops.find((x) => x.id === o.id)!, s.pays)).toBe(400);
+    expect(monthlyProfit(s.ops, s.pays, (iso) => iso.slice(0, 7))[0].profit).toEqual({ USD: 400 });
   });
 });

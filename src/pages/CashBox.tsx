@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { addCashMovement, exchangeCash, recordCount } from '../db/ops';
 import { useData } from '../data';
-import { cashBalances } from '../lib/aggregate';
+import { cashBalances, opCosts } from '../lib/aggregate';
 import { fmtDateTime, fmtSmart, fromLocalInput, toLocalInput } from '../lib/dates';
 import { formatRate, parseMoney, parseRate, convert, toInputString } from '../lib/money';
 import { Chips, DateField, DraftNotice, Empty, Field, Meta, Modal, Money, MoneyInput, PageTitle, cx, useToast } from '../components/ui';
@@ -38,7 +38,10 @@ export default function CashBox() {
     () =>
       [
         ...movements.map((m) => ({ id: m.id, date: m.date, label: TYPE_LABEL[m.type] ?? m.type, note: m.note, currency: m.currency, amount: m.amount })),
-        ...ops.filter((o) => o.status === 'active').map((o) => ({ id: o.id, date: o.date, label: `استلام · ${o.method}`, note: o.customerName, currency: o.currency, amount: o.amount })),
+        ...ops.filter((o) => o.status === 'active').map((o) => ({ id: o.id, date: o.date, label: `استلام · ${o.method}`, note: o.customerName + (opCosts(o) ? ' (بعد تكاليف الوسيط)' : ''), currency: o.currency, amount: o.amount - opCosts(o) })),
+        ...payments
+          .filter((p) => p.status === 'active' && (p.fee ?? 0) > 0)
+          .map((p) => ({ id: p.id + ':fee', date: p.date, label: `رسوم تحويل · ${p.method}`, note: p.customerName, currency: p.currency, amount: -(p.fee ?? 0) })),
         ...payments
           .filter((p) => p.status === 'active')
           .map((p) => ({ id: p.id, date: p.date, label: `تحويل · ${p.method}`, note: p.customerName, currency: p.payoutCurrency, amount: -p.payoutAmount })),

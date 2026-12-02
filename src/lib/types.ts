@@ -30,12 +30,21 @@ export interface Method {
   use: 'in' | 'out' | 'both';
   active: boolean;
   order: number;
+  inFeeBp?: number | null; // تكلفة افتراضية عند الاستلام بهذه الطريقة (عمولة الوسيط) — نقاط أساس
+  outFeeBp?: number | null; // تكلفة افتراضية عند التحويل بهذه الطريقة (رسوم الإخراج) — نقاط أساس
 }
+
+export type FeeMode = 'percent' | 'fixed';
+export type PricingMode = 'percent' | 'fixed' | 'rate';
 
 export type RecordStatus = 'active' | 'cancelled';
 export type CommissionMode = 'percent' | 'fixed';
 
-/** عملية استلام: الزبون بعث لي مبلغاً، أخصم عمولتي، والباقي مستحق له. */
+/**
+ * عملية استلام (الإصدار 5): وصلني مبلغ بعملة الاستلام، يُحسب بعملة الحساب (قد تختلف عبر سعر الوسيط)،
+ * أسعّر للزبون (نسبة/مبلغ/سعر صرف)، وتُخصم تكاليفي، فيبقى ربحي الصافي.
+ * USDT يُعامَل كدولار (USD) في الحسابات، ويبقى «USDT» طريقةَ استلام فقط.
+ */
 export interface Operation {
   id: string;
   date: string; // ISO
@@ -44,12 +53,22 @@ export interface Operation {
   kind?: string; // طبيعة الاستلام (حوالة، إيداع، كاش…) — نص حر
   method: string; // طريقة الاستلام
   reference?: string; // رقم مرجعي اختياري (hash، رقم حوالة…)
-  amount: number; // المبلغ المستلم
-  currency: CurrencyCode;
+  amount: number; // ما وصلني محسوباً بعملة الحساب (gross)
+  currency: CurrencyCode; // عملة الحساب (رصيد الزبون والربح)
+  recvAmount?: number; // المبلغ كما وصلني فعلاً بعملة الاستلام (منذ الإصدار 5)
+  recvCurrency?: CurrencyCode; // عملة الاستلام (مثلاً MAD)
+  inRate?: number; // سعر الوسيط: كم من عملة الاستلام = 1 من عملة الحساب (× 1e6)
+  pricingMode?: PricingMode; // تسعير الزبون (منذ الإصدار 5؛ القديم: commissionMode)
+  customerRate?: number; // سعر الزبون عند pricingMode = rate (× 1e6)
   commissionMode: CommissionMode;
   commissionBp?: number; // عند النسبة
-  commission: number; // ربحي (بعملة الاستلام)
-  due: number; // المستحق للزبون = amount − commission
+  commission: number; // ما أخذته من الزبون = amount − due (ليس كله ربحاً)
+  due: number; // المستحق للزبون بعملة الحساب
+  inFee?: number; // عمولة الوسيط على الاستلام (بعملة الحساب)
+  inFeeMode?: FeeMode;
+  inFeeBp?: number;
+  extraCost?: number; // تكاليف أخرى (بعملة الحساب)
+  profit?: number; // ربحي الصافي من الصفقة قبل رسوم التحويل = commission − inFee − extraCost
   notes?: string;
   status: RecordStatus;
   cancelledAt?: string;
@@ -71,7 +90,11 @@ export interface Payment {
   payoutAmount: number; // المبلغ الذي خرج مني
   rate?: number; // سعر الصرف × 1e6 (عند اختلاف العملة)
   marketRate?: number; // سعر السوق × 1e6 (اختياري، لحساب ربح فرق السعر)
-  fxProfit?: number; // ربح فرق السعر بعملة التحويل
+  fxProfit?: number; // (قديم) ربح فرق السعر بعملة التحويل
+  rateProfit?: number; // ربح فرق السعر/القص بعملة الرصيد (دولار) — منذ الإصدار 6
+  fee?: number; // رسوم التحويل/الإخراج التي دفعتها أنا (بعملة الرصيد currency) — تُخصم من ربحي
+  feeMode?: FeeMode;
+  feeBp?: number;
   kind?: string; // طبيعة التحويل — نص حر
   method: string; // طريقة التحويل
   reference?: string;

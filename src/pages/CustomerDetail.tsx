@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { cancelPayment, updateCustomer } from '../db/ops';
 import { useData } from '../data';
-import { customerBalances, nonZero, summarize } from '../lib/aggregate';
+import { customerBalances, nonZero, opNetProfit, summarize } from '../lib/aggregate';
 import { fmtSmart } from '../lib/dates';
 import { formatPercent, formatRate, parsePercent } from '../lib/money';
 import type { Operation, Payment } from '../lib/types';
@@ -152,8 +152,8 @@ export default function CustomerDetail() {
                       ))}
                   </div>
                   <div className="shrink-0 text-end">
-                    <Money value={e.op.amount} currency={e.op.currency} className="block text-lg font-bold" />
-                    <Money value={e.op.commission} currency={e.op.currency} tone="income" className="text-sm font-bold" />
+                    <Money value={e.op.recvAmount ?? e.op.amount} currency={e.op.recvCurrency ?? e.op.currency} className="block text-lg font-bold" />
+                    <Money value={opNetProfit(e.op, pays ?? [])} currency={e.op.currency} tone="income" className="text-sm font-bold" />
                   </div>
                 </button>
               ) : (
