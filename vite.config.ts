@@ -8,6 +8,8 @@ const base = process.env.BASE_PATH || '/';
 
 export default defineConfig({
   base,
+  // رقم الإصدار يظهر في الإعدادات (وقت البناء) لمعرفة هل الجوال على آخر نسخة
+  define: { __BUILD_TIME__: JSON.stringify(new Date().toISOString()) },
   plugins: [
     react(),
     VitePWA({

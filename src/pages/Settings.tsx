@@ -28,6 +28,7 @@ export default function Settings() {
       <BackupSection />
       <PinSection />
       <AuditSection />
+      <AppUpdateSection />
       <p className="pb-4 text-center text-xs text-muted">صرّاف بوك · يعمل دون اتصال · بياناتك محفوظة على هذا الجهاز فقط</p>
     </div>
   );
@@ -42,6 +43,49 @@ function Section({ id, title, children, action }: { id?: string; title: string; 
       </div>
       {children}
     </section>
+  );
+}
+
+// ───────── تحديث التطبيق ─────────
+/**
+ * يمسح نسخة التطبيق المخزّنة على الجهاز (ملفات العمل دون إنترنت فقط) ويحمّل آخر نسخة.
+ * لا يلمس البيانات: الحوالات والزبائن في IndexedDB، والمسودات في localStorage — وكلاهما لا يُمسّ هنا.
+ */
+export async function refreshAppFiles() {
+  if ('serviceWorker' in navigator) {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map((r) => r.unregister()));
+  }
+  if ('caches' in window) {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((k) => caches.delete(k)));
+  }
+  location.reload();
+}
+
+function AppUpdateSection() {
+  const [busy, setBusy] = useState(false);
+  const built = new Date(__BUILD_TIME__);
+  const version = `${localDay(built)} ${String(built.getHours()).padStart(2, '0')}:${String(built.getMinutes()).padStart(2, '0')}`;
+  return (
+    <Section id="update" title="تحديث التطبيق">
+      <p className="mb-3 text-sm text-muted">
+        الإصدار على هذا الجهاز: <span className="num font-semibold text-ink">{version}</span>
+        <br />
+        إن لم تظهر تعديلات جديدة أو الأيقونة الجديدة، اضغط الزر: يمسح نسخة التطبيق المخزّنة ويحمّل آخر نسخة من الإنترنت. <b>بياناتك لا تُمسح</b> (الزبائن والعمليات والمسودات تبقى كما هي).
+      </p>
+      <button
+        className="btn-outline"
+        disabled={busy || !navigator.onLine}
+        onClick={async () => {
+          setBusy(true);
+          await refreshAppFiles();
+        }}
+      >
+        <Icon name="download" size={18} /> {busy ? 'جارٍ التحديث…' : 'تحديث التطبيق الآن'}
+      </button>
+      {!navigator.onLine && <p className="mt-2 text-xs text-muted">يحتاج اتصالاً بالإنترنت.</p>}
+    </Section>
   );
 }
 
